@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Fixed
+
+- **Speaker names in long scripts** are recognised in both paragraph and line-by-line modes, including scripts with more than eight speakers and pasted Markdown with escaped blank lines.
+
 ## 0.5.0 — 2026-11-10
 
 ### Added
