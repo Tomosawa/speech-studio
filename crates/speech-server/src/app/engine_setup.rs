@@ -226,14 +226,15 @@ pub fn download_components(repo_root: &Path, ids: &[String], cancel: &dyn Fn() -
     Ok(done)
 }
 
-/// Перед задачей догружаются компоненты, нужные именно ей, если их нет на диске (прогресс — в тот же SSE):
-/// проверка похожести голоса — WeSpeaker, GPU-стадия без CUDA-стека — cuFFT, onnxruntime-GPU, cuDNN.
-/// Докачать в задаче недостающие компоненты из списка (отмена задачи прерывает закачку).
 pub(crate) fn ensure_components(repo_root: &Path, ids: &[&str], progress: &setup::ProgressCb) -> Result<(), String> {
-    ensure_components_with(repo_root, ids, progress, &download_components)
+    ensure_components_with(repo_root, ids, progress, &missing_components)
 }
 
 type Download<'a> = dyn Fn(&Path, &[String], &dyn Fn() -> bool, &ProgressCb) -> Result<Value, DlError> + 'a;
+
+fn missing_components(_: &Path, ids: &[String], _: &dyn Fn() -> bool, _: &ProgressCb) -> Result<Value, DlError> {
+    Err(DlError::new("missing_components", t!("setup-local-components-missing", components = ids.join(", "))))
+}
 
 fn ensure_components_with(repo_root: &Path, ids: &[&str], progress: &ProgressCb, download: &Download<'_>) -> Result<(), String> {
     let manifest = setup::manifest();
@@ -259,7 +260,7 @@ fn ensure_components_with(repo_root: &Path, ids: &[&str], progress: &ProgressCb,
 /// Для своей Gemma: llama-server и модель «Первого запуска», если их нет; сервер пользователя и OpenRouter ничего
 /// не скачивают.
 pub(crate) fn ensure_llm_components(repo_root: &Path, models_root: &Path, progress: &setup::ProgressCb) -> Result<(), String> {
-    ensure_llm_components_with(repo_root, models_root, progress, &download_components)
+    ensure_llm_components_with(repo_root, models_root, progress, &missing_components)
 }
 
 fn ensure_llm_components_with(repo_root: &Path, models_root: &Path, progress: &ProgressCb, download: &Download<'_>) -> Result<(), String> {
@@ -299,7 +300,7 @@ pub(crate) fn ensure_job_components(
     diarization: bool,
     progress: &setup::ProgressCb,
 ) -> Result<(), String> {
-    ensure_job_components_with(repo_root, models_root, similarity, diarization, progress, &download_components)
+    ensure_job_components_with(repo_root, models_root, similarity, diarization, progress, &missing_components)
 }
 
 fn ensure_job_components_with(

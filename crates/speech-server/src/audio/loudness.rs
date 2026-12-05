@@ -170,6 +170,7 @@ pub const DUAL_MONO_DB: f64 = 3.0103;
 /// поэтому после него пик меряется по BS.1770, и при выходе за потолок порог опускается на превышение. С `dual_mono`
 /// громкость меряется как у моно на двух колонках.
 pub fn level(x: &mut [f32], sr: u32, target: f64, peak_db: f64, dual_mono: bool) -> Result<Levelled, String> {
+    crate::jobs::check_cancelled()?;
     // a programme shorter than one gating block of BS.1770 (0.4 s: a single «Да.») has no integrated loudness; it is
     // measured by the mean square of its loud samples on the same scale, as `level_piece` does, instead of refusing
     // the export as silent
@@ -188,6 +189,7 @@ pub fn level(x: &mut [f32], sr: u32, target: f64, peak_db: f64, dual_mono: bool)
     let mut limit_db = peak_db - TRUE_PEAK_MARGIN_DB;
     let mut now = before;
     for _ in 0..8 {
+        crate::jobs::check_cancelled()?;
         let gain = 10f32.powf(((target - now) / 20.0) as f32);
         x.iter_mut().for_each(|v| *v *= gain);
         limiter::limit_mono(x, sr, 10f64.powf(limit_db / 20.0), &limiter::SPEECH);

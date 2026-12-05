@@ -22,12 +22,12 @@ pub async fn serve(state: AppState, listener: std::net::TcpListener) -> anyhow::
     listener.set_nonblocking(true)?;
     service::record_port(listener.local_addr()?.port());
     let listener = tokio::net::TcpListener::from_std(listener)?;
-    hub::start(&state.repo_root, &state.workspace);
+    hub::register_local_install(&state.repo_root);
     listen_watch::resume(app::listening::watch_dependencies(&state));
     // models another program already has are linked in at start; only what is missing everywhere is downloaded
     let root = state.repo_root.clone();
     tokio::task::spawn_blocking(move || {
-        for (id, app) in setup::import_from_neighbors(&root, &hub::neighbors(), false) {
+        for (id, app) in setup::import_from_neighbors(&root, &hub::neighbors(&root), false) {
             tracing::info!("model {id} taken from {app}, not downloaded");
         }
     });

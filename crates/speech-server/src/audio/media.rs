@@ -13,6 +13,7 @@ const FFPROBE: &str = "ffprobe.exe";
 const FFMPEG: &str = "ffmpeg";
 #[cfg(not(windows))]
 const FFPROBE: &str = "ffprobe";
+const LOCAL_INPUT_PROTOCOLS: &str = "file,pipe,fd,crypto,data,concat,concatf,subfile";
 
 /// Сводка probe: длительность файла.
 #[derive(Debug, Clone, Default)]
@@ -24,6 +25,8 @@ pub struct MediaMeta {
 pub fn probe(input: &Path) -> Result<MediaMeta, String> {
     let out = dub_core::proc::host_command(FFPROBE)
         .args([
+            "-protocol_whitelist",
+            LOCAL_INPUT_PROTOCOLS,
             "-v",
             "error",
             "-print_format",
@@ -86,7 +89,14 @@ fn os_args(parts: &[&OsStr]) -> Vec<OsString> {
 // ─── Рендер-хелперы (порт media.py: extract_audio/duration/time_stretch/mix/mux/trim) ─────────
 
 fn run_ff(args: &[&std::ffi::OsStr]) -> Result<(), String> {
-    let out = dub_core::proc::output(dub_core::proc::host_command(FFMPEG).args(args)).map_err(|e| t!("common-ffmpeg-start", error = e.to_string()))?;
+    let mut cmd = dub_core::proc::host_command(FFMPEG);
+    for &arg in args {
+        if arg == OsStr::new("-i") {
+            cmd.args(["-protocol_whitelist", LOCAL_INPUT_PROTOCOLS]);
+        }
+        cmd.arg(arg);
+    }
+    let out = dub_core::proc::output(&mut cmd).map_err(|e| t!("common-ffmpeg-start", error = e.to_string()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let tail: String = err.chars().rev().take(1500).collect::<String>().chars().rev().collect();
@@ -140,7 +150,7 @@ pub fn to_16k_mono(src: &Path, dst: &Path) -> Result<(), String> {
 /// Длительность файла в секундах (ffprobe format.duration). Порт media.duration.
 pub fn duration(path: &Path) -> Result<f64, String> {
     let out = dub_core::proc::host_command(FFPROBE)
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
+        .args(["-protocol_whitelist", LOCAL_INPUT_PROTOCOLS, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
         .arg(path)
         .output()
         .map_err(|e| t!("media-ffprobe-start", error = e.to_string()))?;

@@ -198,7 +198,6 @@ impl Fetches {
         let url = check_url(&req.url)?;
         let subs_lang = req.subs_lang.as_deref().map(check_lang).transpose()?;
         let tool = ytdlp::tool(&self.inner.repo_root)?;
-        ytdlp::update_in_background_if_due(&self.inner.repo_root);
         let mut id = uuid::Uuid::new_v4().simple().to_string();
         id.truncate(12);
         let id = format!("url{id}");
@@ -498,7 +497,6 @@ impl Fetches {
             self.save(&list);
             out
         };
-        ytdlp::update_in_background_if_due(&self.inner.repo_root);
         self.spawn(id, tool)?;
         Ok(out)
     }

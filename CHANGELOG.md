@@ -11,6 +11,12 @@ release notes on GitHub are taken from the release's section.
 - **Speaker names in long scripts** are recognised in both paragraph and line-by-line modes, including scripts with more than eight speakers and pasted Markdown with escaped blank lines.
 - **The cast sidebar keeps the speaker count in view** while you scroll through the roles and their settings.
 - **Stopping voicing shows that cancellation is in progress.** The editor checks the job's final state even if it misses the event, and an engine that is slow to acknowledge cancellation keeps receiving the stop signal.
+- **Long exports show their current step** in the export dialog and can be cancelled there. Decoded takes reuse a temporary file to keep disk usage down.
+- **Separate files are saved as they finish** in a new subfolder of the selected destination. Choose the whole project, a chapter, selected blocks or an inclusive block range, with filename presets and additional template fields.
+
+### Changed
+
+- **Local work runs without background network requests.** The app no longer sends telemetry or automatically fetches online news, updates, fonts or missing model components.
 
 ## 0.5.0 — 2026-11-10
 

@@ -340,7 +340,7 @@ pub(super) fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "url_tool_update",
-                description: "Check for a newer yt-dlp now (it is checked once a day anyway) and install it beside the pinned one: it is used only after its SHA-256 matches its release and it runs; otherwise the one in use stays. Runs in the background: url_tool_status shows when it is over.",
+                description: "Check for a newer yt-dlp now and install it beside the pinned one: it is used only after its SHA-256 matches its release and it runs; otherwise the one in use stays. Runs in the background: url_tool_status shows when it is over.",
                 schema: nothing,
                 call: |_| post("/url/tool/update".into(), json!({})),
             },

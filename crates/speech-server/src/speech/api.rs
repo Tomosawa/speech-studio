@@ -557,8 +557,7 @@ pub async fn own_ref(State(st): State<AppState>, AxPath((pid, bid)): AxPath<(Str
     }
 }
 
-/// POST /projects/{pid}/export {format, chapter?, per_block?, part_minutes?, per_chapter?, stems?, allow_duration?, sample_rate?, bits?, kbps?} —
-/// файл экспорта задачей.
+/// POST /projects/{pid}/export — parameters and progress are documented in docs/PORT-CONTRACT.md.
 pub async fn export(State(st): State<AppState>, AxPath(pid): AxPath<String>, Json(body): Json<Value>) -> Response {
     if let Err(e) = crate::speech::load(&st.workspace, &pid) {
         return refuse(StatusCode::NOT_FOUND, "no_project", e);
@@ -566,6 +565,18 @@ pub async fn export(State(st): State<AppState>, AxPath(pid): AxPath<String>, Jso
     let opts = ExportOpts {
         format: body.get("format").and_then(Value::as_str).unwrap_or("wav").to_string(),
         chapter: body.get("chapter").and_then(Value::as_str).map(str::to_string),
+        ids: match body.get("ids") {
+            None | Some(Value::Null) => None,
+            Some(value) => match serde_json::from_value::<std::collections::HashSet<String>>(value.clone()) {
+                Ok(ids) => Some(ids),
+                Err(e) => return refuse(StatusCode::BAD_REQUEST, "bad_request", format!("ids: {e}")),
+            },
+        },
+        folder: match body.get("folder") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(folder)) => Some(std::path::PathBuf::from(folder)),
+            _ => return refuse(StatusCode::BAD_REQUEST, "bad_request", t!("speech-export-bad-folder")),
+        },
         per_block: body.get("per_block").and_then(Value::as_bool).unwrap_or(false),
         part_minutes: body.get("part_minutes").and_then(Value::as_u64).map(|m| m.min(24 * 60) as u32),
         per_chapter: body.get("per_chapter").and_then(Value::as_bool).unwrap_or(false),
@@ -578,6 +589,11 @@ pub async fn export(State(st): State<AppState>, AxPath(pid): AxPath<String>, Jso
             kbps: body.get("kbps").and_then(Value::as_u64).map(|k| k as u32),
         },
     };
+    if let Some(folder) = &opts.folder {
+        if !opts.per_block || !folder.is_absolute() || !folder.is_dir() {
+            return refuse(StatusCode::BAD_REQUEST, "bad_request", t!("speech-export-bad-folder"));
+        }
+    }
     if !crate::audio::media::EXPORT_FORMATS.contains(&opts.format.as_str()) {
         return refuse(StatusCode::BAD_REQUEST, "bad_format", t!("media-bad-format", format = opts.format.clone()));
     }

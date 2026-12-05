@@ -19,7 +19,6 @@ mod voice_gate;
 mod voices;
 mod wake_word;
 
-pub use app::flush_hub_on_exit;
 pub use app::{
     apply_gpu_choice, augment_path_for_tools, build_router, diagnostics, ensure_library_path, init_proxy_route, serve, serve_blocking, service,
     set_ort_dylib_env, AppState,

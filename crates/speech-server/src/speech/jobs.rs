@@ -5,7 +5,7 @@
 
 use super::naming::{name_keys, EXPORT_NAME_KEYS};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -83,14 +83,16 @@ fn preset_of<'a>(engine: &str, voice: Option<&'a str>) -> Option<&'a str> {
 
 /// Ключи синтеза всех блоков проекта при нынешних голосах и настройках.
 pub fn keys(p: &SpeechPaths, project: &SpeechProject) -> BTreeMap<String, String> {
+    keys_for(p, project, project.blocks())
+}
+
+fn keys_for<'a>(p: &SpeechPaths, project: &SpeechProject, blocks: impl Iterator<Item = &'a Block>) -> BTreeMap<String, String> {
     let limit = ref_limit(&p.models_root);
     let entries = dictionary(p, project);
     let compiled = crate::text::prep::compile_all(&entries);
     let mut tags: BTreeMap<(String, Option<String>), String> = BTreeMap::new();
     let mut engines: BTreeMap<String, String> = BTreeMap::new();
-    project
-        .blocks()
-        .map(|b| {
+    blocks.map(|b| {
             let voice = project.voice_of(b);
             let own = project.engine_of(b);
             let engine = engines.entry(own.to_string()).or_insert_with(|| engine_tag(p, project, own)).clone();
@@ -1300,9 +1302,6 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         }
     }
     crate::jobs::check_cancelled()?;
-    if let Err(e) = report_speed(p, pid, &made) {
-        tracing::warn!("hub: the voicing speed of project {pid} was not reported: {e}");
-    }
     let mut qc_failed = Vec::new();
     if checking && !made.is_empty() {
         qc_failed = check_takes(p, pid, &made, false, progress)?;
@@ -1326,23 +1325,6 @@ fn synth_scope(p: &SpeechPaths, pid: &str, scope: &Scope, progress: &dyn Fn(Valu
         return Err(t!("speech-synth-all-failed", error = failed[0]["error"].as_str().unwrap_or("").to_string()));
     }
     Ok(json!({ "done": done, "failed": failed, "skipped": skipped, "qc_failed": qc_failed }))
-}
-
-/// The speed of the card the voicing ran on: the seconds of speech the local engines made in this job and the seconds
-/// they took, the job queue running one job at a time. Cloud engines run on no card of this computer.
-fn report_speed(p: &SpeechPaths, pid: &str, made: &BTreeMap<String, Vec<u32>>) -> Result<(), String> {
-    let project = crate::speech::load(&p.workspace, pid)?;
-    let (mut media, mut work) = (0.0f64, 0.0f64);
-    for b in project.blocks().filter(|b| made.contains_key(&b.id) && !crate::engines::is_cloud(project.engine_of(b))) {
-        for take in b.takes.iter().filter(|t| made[&b.id].contains(&t.n)) {
-            media += take.duration;
-            work += take.synth_secs;
-        }
-    }
-    if media > 0.0 && work > 0.0 {
-        crate::app::hub_worked(crate::jobs::JobKind::Synth.as_str(), media, std::time::Duration::from_secs_f64(work));
-    }
-    Ok(())
 }
 
 /// Пауза между главами при сборке одним файлом (граница раздела у tts-audiobook-tool — 2–2,5 с).
@@ -1375,6 +1357,7 @@ pub(crate) struct Placer<'a> {
     project: &'a SpeechProject,
     chapter_of: std::collections::HashMap<&'a str, usize>,
     sr: u32,
+    origin: f64,
     cursor: i64,
     prev: Option<(&'a str, Option<usize>, Option<i64>)>,
 }
@@ -1382,7 +1365,7 @@ pub(crate) struct Placer<'a> {
 impl<'a> Placer<'a> {
     pub fn new(project: &'a SpeechProject, sr: u32) -> Self {
         let chapter_of = project.chapters.iter().enumerate().flat_map(|(ci, c)| c.blocks.iter().map(move |b| (b.id.as_str(), ci))).collect();
-        Placer { project, chapter_of, sr, cursor: 0, prev: None }
+        Placer { project, chapter_of, sr, origin: 0.0, cursor: 0, prev: None }
     }
 
     /// Начало блока длиной `len` сэмплов; `lead` — на сколько секунд дубль начат раньше реплики при подгонке.
@@ -1395,7 +1378,7 @@ impl<'a> Placer<'a> {
             self.cursor = (self.cursor + self.sr as i64 * ms / 1000).max(0);
         }
         let at = match (s.timeline, b.start) {
-            (true, Some(start)) => ((start - lead).max(0.0) * self.sr as f64) as usize,
+            (true, Some(start)) => ((start - lead - self.origin).max(0.0) * self.sr as f64) as usize,
             _ => self.cursor as usize,
         };
         self.cursor = self.cursor.max((at + len) as i64);
@@ -1409,8 +1392,11 @@ impl<'a> Placer<'a> {
 fn sha256_manifest(dir: &Path, files: &[String]) -> Result<String, String> {
     let mut out = String::new();
     for name in files {
+        crate::jobs::check_cancelled()?;
         let path = dir.join(name);
-        let hash = crate::setup::sha256_file(&path, &|| false).map_err(|e| format!("{}: {e}", path.display()))?.ok_or_else(|| format!("{}: hashing stopped", path.display()))?;
+        let hash = crate::setup::sha256_file(&path, &crate::jobs::cancelled)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .ok_or_else(|| crate::jobs::CANCELLED.to_string())?;
         out.push_str(&format!("{hash}  {name}\n"));
     }
     Ok(out)
@@ -1510,10 +1496,12 @@ fn round3(v: f64) -> f64 {
 /// Что мешает экспорту: блоки без звука, устаревшие, упавшие, со стёртым или изменённым после записи файлом дубля, не
 /// влезшие в реплику даже с ускорением (`duration` — единственное, что пользователь может разрешить). Пусто — можно.
 pub fn export_check(p: &SpeechPaths, pid: &str, project: &SpeechProject) -> Vec<Value> {
-    let keys = keys(p, project);
-    project
-        .blocks()
-        .filter_map(|b| {
+    export_check_blocks(p, pid, project, &project.blocks().collect::<Vec<_>>())
+}
+
+fn export_check_blocks(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&Block]) -> Vec<Value> {
+    let keys = keys_for(p, project, blocks.iter().copied());
+    blocks.iter().filter_map(|b| {
             let key = keys.get(&b.id).cloned().unwrap_or_default();
             match sp::status(b, &key) {
                 "skipped" => None,
@@ -1845,6 +1833,8 @@ pub fn lint(p: &SpeechPaths, project: &SpeechProject) -> Vec<Value> {
 pub struct ExportOpts {
     pub format: String,
     pub chapter: Option<String>,
+    pub ids: Option<HashSet<String>>,
+    pub folder: Option<PathBuf>,
     /// Пакет: каждый блок — свой файл с громкостью по пресету.
     pub per_block: bool,
     /// Длинная книга — частями не длиннее стольких минут (по границам глав).
@@ -1864,11 +1854,18 @@ pub struct ExportOpts {
 
 /// Склеить проект в файл `exports/<имя>.<формат>`.
 pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(Value)) -> Result<Value, String> {
+    crate::jobs::check_cancelled()?;
     if !crate::audio::media::EXPORT_FORMATS.contains(&opts.format.as_str()) {
         return Err(t!("media-bad-format", format = opts.format.clone()));
     }
     let project = crate::speech::load(&p.workspace, pid)?;
-    let check = export_check(p, pid, &project);
+    let in_scope: Vec<&Block> = project.chapters.iter()
+        .filter(|c| opts.chapter.as_ref().is_none_or(|id| &c.id == id))
+        .flat_map(|c| &c.blocks)
+        .filter(|b| opts.ids.as_ref().is_none_or(|ids| ids.contains(&b.id)))
+        .filter(|b| !b.hidden && !sp::says_nothing(&b.text))
+        .collect();
+    let check = export_check_blocks(p, pid, &project, &in_scope);
     // allow_unvoiced lets the done part export: a block with no usable take (not voiced, failed, or its take file
     // gone) is left out of the file and counted; "duration" (a take that is there but too long) is allow_duration's.
     let skip_unvoiced: std::collections::HashSet<String> = if opts.allow_unvoiced {
@@ -1883,17 +1880,13 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     let problems: Vec<Value> = check
         .into_iter()
         .filter(|x| !(opts.allow_duration && x["state"] == "duration"))
-        .filter(|x| !(opts.allow_unvoiced && x["state"] != "duration"))
+        .filter(|x| !(opts.allow_unvoiced && x["state"] != "duration" && x["state"] != "modified"))
         .collect();
     if !problems.is_empty() {
         return Err(t!("speech-export-not-ready", count = problems.len() as i64));
     }
-    let blocks: Vec<&Block> = project
-        .chapters
-        .iter()
-        .filter(|c| opts.chapter.as_ref().is_none_or(|id| &c.id == id))
-        .flat_map(|c| c.blocks.iter())
-        .filter(|b| !b.hidden && !sp::says_nothing(&b.text) && !skip_unvoiced.contains(&b.id))
+    let blocks: Vec<&Block> = in_scope.into_iter()
+        .filter(|b| !skip_unvoiced.contains(&b.id))
         .collect();
     if blocks.is_empty() {
         return Err(t!("speech-export-empty"));
@@ -1905,6 +1898,12 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     }
     let mut mix: Vec<f32> = Vec::new();
     let mut placer = Placer::new(&project, SR);
+    if opts.ids.is_some() || opts.chapter.is_some() {
+        placer.origin = blocks.iter().filter_map(|b| {
+            let lead = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).map_or(0.0, |t| t.fit_lead);
+            b.start.map(|start| (start - lead).max(0.0))
+        }).reduce(f64::min).unwrap_or(0.0);
+    }
     let mut marks: Vec<Value> = Vec::new();
     let mut prev_audio: Option<(usize, Vec<f32>)> = None;
     let mut cues: Vec<(f64, f64, String, String)> = Vec::new();
@@ -1917,20 +1916,15 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     let mut made: Vec<(f64, Value)> = Vec::new();
     let mut stems: std::collections::BTreeMap<String, Vec<f32>> = std::collections::BTreeMap::new();
     let mut prev_speaker = String::new();
+    let wav = work.path().join("take.wav");
     for (i, b) in blocks.iter().enumerate() {
+        crate::jobs::check_cancelled()?;
         progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 90 / blocks.len()) as i64 }));
         let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
         let src = takes_dir(p, pid).join(&take.file);
-        let wav = work.path().join(format!("{i}.wav"));
         crate::audio::media::extract_audio(&src, &wav, SR, 1)?;
         let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
-        let samples = match take.cut {
-            Some([a, z]) => {
-                let a = ((a * SR as f64) as usize).min(samples.len());
-                samples[a..((z * SR as f64) as usize).clamp(a, samples.len())].to_vec()
-            }
-            None => samples,
-        };
+        let samples = cut_samples(samples, take);
         let tidied = project.settings.tidy_pauses.then(|| crate::audio::trim::tidy(&samples, SR));
         let place = |secs: f64| tidied.as_ref().map_or(secs, |t| t.at(secs));
         let samples = match &tidied { Some(t) => t.samples.clone(), None => samples };
@@ -2015,7 +2009,9 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         }
         prev_audio = Some((at, samples));
     }
-    if !project.tracks.is_empty() && opts.chapter.is_none() {
+    crate::jobs::check_cancelled()?;
+    if opts.chapter.is_none() && opts.ids.is_none() && project.tracks.iter().any(|track| !track.muted && !track.clips.is_empty()) {
+        progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-tracks"), "pct": 90 }));
         crate::speech::tracks::mix_in(&p.workspace, pid, &project, SR, &mut mix, work.path(), opts.stems.then_some(&mut stems))?;
     }
     progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-loudness"), "pct": 92 }));
@@ -2087,6 +2083,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     let mut outputs = Vec::new();
     let mut tag_problems: Vec<String> = Vec::new();
     for (k, (a, z)) in bounds.iter().enumerate() {
+        crate::jobs::check_cancelled()?;
         let chapter_title = (opts.per_chapter && bounds.len() > 1).then(|| chapters[k].2.clone());
         let name = match &chapter_title {
             _ if !project.settings.export_name.is_empty() => {
@@ -2143,13 +2140,13 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
                     }
                 }
                 _ => {
-                    let joined = work.path().join(format!("part-{k}.wav"));
+                    let joined = work.path().join("mix.wav");
                     crate::audio::wavio::write_mono_f32(&joined, &mix[from..to], SR)?;
                     crate::audio::media::encode_audio_meta(&joined, &unfinished, &opts.format, acx, &meta, &opts.quality)
                 }
             }
         })();
-        if let Err(e) = encoded.and_then(|()| std::fs::rename(&unfinished, &target).map_err(|e| format!("{}: {e}", target.display()))) {
+        if let Err(e) = encoded.and_then(|()| crate::jobs::check_cancelled()).and_then(|()| std::fs::rename(&unfinished, &target).map_err(|e| format!("{}: {e}", target.display()))) {
             if unfinished.exists() {
                 if let Err(gone) = std::fs::remove_file(&unfinished) {
                     tracing::error!("[ERROR] the unfinished export {} is left: {gone}", unfinished.display());
@@ -2157,6 +2154,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
             }
             return Err(e);
         }
+        progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-sidecars", n = (k + 1) as i64, total = bounds.len() as i64), "pct": 94 + (k * 5 / bounds.len()) as i64 }));
         if crate::audio::tagging::taggable(&target) {
             let cover = meta.cover.as_ref().and_then(|c| std::fs::read(c).ok().map(|bytes| (if c.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) { "image/png" } else { "image/jpeg" }.to_string(), bytes)));
             let tags = crate::audio::tagging::TrackTags {
@@ -2223,6 +2221,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
         // FLAC is compressed already, and a track is mostly silence it squeezes well
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (k, (speaker, track)) in stems.iter().enumerate() {
+            crate::jobs::check_cancelled()?;
             let bytes = audio_post::encode::flac(&audio_post::Stereo::new(track.clone(), track.clone(), SR)).map_err(|e| e.to_string())?;
             zip.start_file(format!("{:02} {}.flac", k + 1, file_stem(speaker, None)), options).map_err(|e| e.to_string())?;
             std::io::Write::write_all(&mut zip, &bytes).map_err(|e| e.to_string())?;
@@ -2241,6 +2240,7 @@ pub fn export(p: &SpeechPaths, pid: &str, opts: &ExportOpts, progress: &dyn Fn(V
     }
     built.extend(stems_zip.clone());
     let manifest = format!("{base}.sha256");
+    progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-checksums"), "pct": 99 }));
     std::fs::write(exports.join(&manifest), sha256_manifest(&exports, &built)?).map_err(|e| format!("{manifest}: {e}"))?;
     let first = outputs.first().cloned().unwrap_or(Value::Null);
     Ok(json!({ "manifest": manifest, "stems": stems_zip, "table": first["table"], "file": first["file"], "subtitles": first["subtitles"], "subtitle_files": first["subtitle_files"], "timings": first["timings"], "player": first["player"], "recipe": first["recipe"], "chapters": first["chapters"], "path": first["path"], "parts": if outputs.len() > 1 { Value::Array(outputs) } else { Value::Null }, "tag_problems": tag_problems, "acx": acx_report, "duration": total, "marks": marks, "skipped": skip_unvoiced.len(), "lufs_before": levelled.map(|l| l.before), "lufs": levelled.map(|l| l.after) }))
@@ -2274,20 +2274,61 @@ fn part_cuts(total: f64, limit: f64, chapters: &[f64], blocks: &[f64]) -> Vec<f6
     cuts
 }
 
+fn cut_samples(samples: Vec<f32>, take: &Take) -> Vec<f32> {
+    match take.cut {
+        Some([a, z]) => {
+            let a = ((a * SR as f64) as usize).min(samples.len());
+            samples[a..((z * SR as f64) as usize).clamp(a, samples.len())].to_vec()
+        }
+        None => samples,
+    }
+}
+
 /// Пакет: каждый блок — отдельный файл `exports/<проект>/<NNN> <имя>.<формат>`, громкость — по пресету каждого.
 fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&Block], opts: &ExportOpts, work: &Path, progress: &dyn Fn(Value)) -> Result<Value, String> {
     let base = file_stem(&project.name, None);
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let folder = p.workspace.join(pid).join("exports").join(&base);
-    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let positions: HashMap<&str, (usize, &str)> = project.chapters.iter()
+        .flat_map(|chapter| chapter.blocks.iter().map(move |block| (block, chapter.title.as_str())))
+        .enumerate().map(|(i, (block, chapter))| (block.id.as_str(), (i + 1, chapter))).collect();
+    let mut names = HashSet::new();
+    let mut clips = Vec::with_capacity(blocks.len());
+    for (i, &b) in blocks.iter().enumerate() {
+        let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
+        let (index, chapter) = positions[b.id.as_str()];
+        let text: String = crate::speech::text::visible(&b.text).chars().take(40).collect();
+        let note = b.note.trim_end_matches(".txt");
+        let label = if note.trim().is_empty() { &text } else { note };
+        let voice = project.voice_of(b).unwrap_or_default();
+        let stem = if project.settings.clip_name.is_empty() {
+            format!("{:03} {}", i + 1, file_stem(label, None))
+        } else {
+            fill_name(&project.settings.clip_name, &[("project", &project.name), ("chapter", chapter), ("n", &format!("{:03}", i + 1)), ("date", &today), ("speaker", &b.speaker), ("text", label), ("block", &b.id), ("index", &format!("{index:03}")), ("voice", &voice), ("note", note), ("take", &take.n.to_string())])
+        };
+        let name = format!("{stem}.{}", opts.format);
+        if !names.insert(name.to_lowercase()) {
+            return Err(t!("speech-name-template-same", template = project.settings.clip_name.clone(), count = blocks.len() as i64));
+        }
+        clips.push((b, take, name, voice));
+    }
+    let prefix = format!("{base}-");
+    let folder = if let Some(parent) = &opts.folder {
+        tempfile::Builder::new().prefix(&prefix).tempdir_in(parent).map_err(|e| format!("{}: {e}", parent.display()))?.keep()
+    } else {
+        let path = p.workspace.join(pid).join("exports").join(&base);
+        std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        path
+    };
+    let output_name = |name: &str| if opts.folder.is_some() { name.to_string() } else { format!("{base}/{name}") };
     let mut files = Vec::new();
     let mut made = Vec::new();
-    for (i, b) in blocks.iter().enumerate() {
-        progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-block", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 100 / blocks.len()) as i64 }));
-        let take = b.active.and_then(|n| b.takes.iter().find(|t| t.n == n)).ok_or_else(|| t!("speech-export-not-ready", count = 1))?;
-        let wav = work.join(format!("{i}.wav"));
+    let wav = work.join("take.wav");
+    for (i, (b, take, name, voice)) in clips.into_iter().enumerate() {
+        crate::jobs::check_cancelled()?;
+        progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-encoding", n = (i + 1) as i64, total = blocks.len() as i64), "pct": (i * 99 / blocks.len()) as i64, "folder": folder, "saved": i }));
         crate::audio::media::extract_audio(&takes_dir(p, pid).join(&take.file), &wav, SR, 1)?;
         let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
+        let samples = cut_samples(samples, take);
         let samples = if project.settings.tidy_pauses { crate::audio::trim::tidy(&samples, SR).samples } else { samples };
         let mut samples = match project.fx_of(b) {
             Some(fx) => crate::voices::fx::apply(&samples, SR, fx)?,
@@ -2298,24 +2339,16 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
             crate::audio::loudness::level(&mut samples, SR, target, peak_for(&opts.format, tp), project.settings.loudness != "acx")?;
         }
         crate::audio::wavio::write_mono_f32(&wav, &samples, SR)?;
-        let label = if b.note.trim().is_empty() { crate::speech::text::visible(&b.text).chars().take(40).collect::<String>() } else { b.note.trim_end_matches(".txt").to_string() };
-        let stem = if project.settings.clip_name.is_empty() {
-            format!("{:03} {}", i + 1, file_stem(&label, None))
-        } else {
-            let chapter = project.chapters.iter().find(|c| c.blocks.iter().any(|x| x.id == b.id)).map(|c| c.title.as_str()).unwrap_or_default();
-            fill_name(&project.settings.clip_name, &[("project", &project.name), ("chapter", chapter), ("n", &format!("{:03}", i + 1)), ("date", &today), ("speaker", &b.speaker), ("text", &label), ("block", &b.id)])
-        };
-        if files.contains(&format!("{base}/{stem}.{}", opts.format)) {
-            return Err(t!("speech-name-template-same", template = project.settings.clip_name.clone(), count = blocks.len() as i64));
-        }
-        let name = format!("{stem}.{}", opts.format);
-        let meta = crate::audio::media::AudioMeta { title: crate::speech::text::visible(&b.text), artist: project.voice_of(b).unwrap_or_default(), album: project.name.clone(), ..Default::default() };
+        let meta = crate::audio::media::AudioMeta { title: crate::speech::text::visible(&b.text), artist: voice, album: project.name.clone(), ..Default::default() };
         crate::audio::media::encode_audio_meta(&wav, &folder.join(&name), &opts.format, project.settings.loudness == "acx", &meta, &opts.quality)?;
         let mut how = recipe_block(b, take);
         how["file"] = json!(name);
         made.push(how);
-        files.push(format!("{base}/{name}"));
+        files.push(output_name(&name));
+        progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-clips-saved", n = files.len() as i64, total = blocks.len() as i64), "pct": (files.len() * 99 / blocks.len()) as i64, "folder": folder, "saved": files.len() }));
     }
+    crate::jobs::check_cancelled()?;
+    progress(json!({ "type": "progress", "stage": "speech_export", "msg": t!("speech-export-sidecars", n = 1, total = 1), "pct": 99 }));
     let body = json!({
         "made_with": format!("Speech Studio {}", env!("CARGO_PKG_VERSION")),
         "project": project.name,
@@ -2325,7 +2358,7 @@ fn export_clips(p: &SpeechPaths, pid: &str, project: &SpeechProject, blocks: &[&
     });
     let recipe = folder.join("recipe.json");
     std::fs::write(&recipe, serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", recipe.display()))?;
-    Ok(json!({ "files": files, "recipe": format!("{base}/recipe.json"), "folder": folder.to_string_lossy() }))
+    Ok(json!({ "files": files, "recipe": output_name("recipe.json"), "folder": folder.to_string_lossy() }))
 }
 
 fn hms(t: f64) -> String {
@@ -2380,7 +2413,21 @@ const SUBTITLE_OVERLAP_TRIM: f64 = 0.5;
 
 /// A file name by a template: each `{key}` takes its value, the result made safe for file systems as `file_stem`.
 pub fn fill_name(template: &str, values: &[(&str, &str)]) -> String {
-    let filled = values.iter().fold(template.to_string(), |name, (key, value)| name.replace(&format!("{{{key}}}"), value));
+    let mut filled = String::new();
+    let mut rest = template;
+    while let Some((head, tail)) = rest.split_once('{') {
+        let Some((key, next)) = tail.split_once('}') else { break };
+        filled.push_str(head);
+        if let Some((_, value)) = values.iter().find(|(name, _)| *name == key) {
+            filled.push_str(value);
+        } else {
+            filled.push('{');
+            filled.push_str(key);
+            filled.push('}');
+        }
+        rest = next;
+    }
+    filled.push_str(rest);
     file_stem(&filled, None)
 }
 
@@ -2393,7 +2440,14 @@ pub fn file_stem(project: &str, chapter: Option<&str>) -> String {
     let clean: String = raw.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean: String = clean.chars().take(100).collect();
-    if clean.trim().is_empty() { "speech".into() } else { clean.trim().trim_end_matches('.').to_string() }
+    let clean = clean.trim().trim_end_matches('.').trim_end();
+    if clean.is_empty() {
+        return "speech".into();
+    }
+    let first = clean.split('.').next().unwrap_or(clean).trim_end().to_ascii_uppercase();
+    let reserved = matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| first.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")));
+    if reserved { format!("_{clean}") } else { clean.to_string() }
 }
 
 #[cfg(test)]
@@ -2552,7 +2606,7 @@ mod tests {
             m
         });
         eprintln!("blocks voiced {voiced}, left as imported {left}, takes {:.2} h; export check: {states:?}", audio / 3600.0);
-        let opts = ExportOpts { format, chapter: None, per_block: false, part_minutes: None, per_chapter: false, stems: false, allow_duration: false, allow_unvoiced: true, quality: Default::default() };
+        let opts = ExportOpts { format, chapter: None, ids: None, folder: None, per_block: false, part_minutes: None, per_chapter: false, stems: false, allow_duration: false, allow_unvoiced: true, quality: Default::default() };
         let started = std::time::Instant::now();
         let made = export(&p, &pid, &opts, &|_| {}).unwrap();
         eprintln!("exported in {:.0} s: skipped {}, duration {}, file {}", started.elapsed().as_secs_f64(), made["skipped"], made["duration"], made["file"]);
@@ -2647,7 +2701,7 @@ mod tests {
             b.active = Some(1);
         }
         crate::speech::save(&p.workspace, &pid, &project).unwrap();
-        let opts = ExportOpts { format: "mp3".into(), chapter: None, per_block: false, part_minutes: None, per_chapter: false, stems: false, allow_duration: false, allow_unvoiced: false, quality: Default::default() };
+        let opts = ExportOpts { format: "mp3".into(), chapter: None, ids: None, folder: None, per_block: false, part_minutes: None, per_chapter: false, stems: false, allow_duration: false, allow_unvoiced: false, quality: Default::default() };
         let made = export(&p, &pid, &opts, &|_| {}).unwrap();
         let path = PathBuf::from(made["path"].as_str().unwrap());
         let before = std::fs::read(&path).unwrap();

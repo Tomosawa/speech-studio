@@ -324,9 +324,9 @@ The .deb and the AppImage for Linux x86-64 are **experimental**: the same code w
 
 The .dmg for macOS 13 or newer on Apple silicon is **experimental** too: the macOS builds of the same engines on Metal, not run by the author on a real Mac. Drama 3 is not offered there, it runs on NVIDIA cards only. The app is signed ad hoc and not notarized, so macOS stops the first start: open it once from System Settings → Privacy & Security → **Open Anyway**. Models and engines go into `~/Library/Application Support/Speech Studio`.
 
-## Anonymous statistics and news
+## Local operation and online features
 
-The app asks the author's server for news at start and then every hour; the request carries no id. The first-run screen has a checkbox **Send anonymous usage statistics**, checked by default; the same switch is in Settings, next to **What is sent**. While it is checked, the app sends the day's report: a random install id made on this computer, the app version, the OS, the window language, the graphics card as vendor, a video memory bucket and whether CUDA works, how many tasks finished, failed or were cancelled, the models each stage ran on, the seconds of speech the local engines voiced and the seconds they worked for them, and why a task failed as one line with paths, names and quoted text removed (for a failed download, the component and the site it came from). Never: texts, recordings, voices, file names or anything personal. `DO_NOT_TRACK=1` or `STUDIO_TELEMETRY=0` turns statistics off entirely.
+Local work runs without background network requests. Speech Studio does not send usage reports or fetch news, updates, or fonts automatically. Opening an external link, downloading models, or using a configured online provider requires starting that feature.
 
 ## More portable AI apps
 

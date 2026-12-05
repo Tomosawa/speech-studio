@@ -586,6 +586,7 @@ impl JobQueue {
     /// Observes work that ran, after its terminal event and before result delivery.
     /// Queued cancellations never reach the worker and do not notify this observer.
     /// Runs synchronously outside the queue lock; the worker continues when it returns.
+    #[cfg(test)]
     pub(crate) fn with_completion_observer(observer: impl Fn(&JobCompletion) + Send + Sync + 'static) -> Self {
         Self::start(Some(Arc::new(observer)))
     }

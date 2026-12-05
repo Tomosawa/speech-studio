@@ -206,7 +206,7 @@ impl Downloads {
         // what another program has is taken first, by copy too when it sits on another drive: still faster than the network
         // a panic in the download must end the job as failed: a thread gone silently leaves it «downloading» for good
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            setup::import_from_neighbors(&self.inner.repo_root, &crate::app::hub::neighbors(), true);
+            setup::import_from_neighbors(&self.inner.repo_root, &crate::app::hub::neighbors(&self.inner.repo_root), true);
             super::engine_setup::download_components(&self.inner.repo_root, &ids, &stop, &on_progress)
         }))
         .unwrap_or_else(|panic| {
@@ -234,14 +234,10 @@ impl Downloads {
                 }
                 Err(e) => {
                     tracing::warn!("download {:?}: {} ({})", job.ids, e.detail, e.code);
-                    crate::app::hub::setup_failed(e.code, &job.ids, &e.detail);
                     job.status = DownloadStatus::Failed;
                     job.error_code = Some(e.code.to_string());
                     job.error = Some(e.detail);
                 }
-            }
-            if job.status == DownloadStatus::Completed {
-                crate::app::hub::setup_ready();
             }
         }
         self.save(&state);

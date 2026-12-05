@@ -89,10 +89,11 @@ pub fn place(project: &mut SpeechProject, track: Option<&str>, name: &str, mut c
 /// muted track stays out. `stems` gets a track's sound under its name when it is asked for.
 pub fn mix_in(workspace: &Path, pid: &str, project: &SpeechProject, sr: u32, mix: &mut Vec<f32>, work: &Path, mut stems: Option<&mut std::collections::BTreeMap<String, Vec<f32>>>) -> Result<(), String> {
     let dir = media_dir(workspace, pid);
-    for (t, track) in project.tracks.iter().enumerate().filter(|(_, t)| !t.muted) {
+    let wav = work.join("track.wav");
+    for track in project.tracks.iter().filter(|t| !t.muted) {
         let gain = 10f32.powf(track.gain_db as f32 / 20.0);
-        for (c, clip) in track.clips.iter().enumerate() {
-            let wav = work.join(format!("track-{t}-{c}.wav"));
+        for clip in &track.clips {
+            crate::jobs::check_cancelled()?;
             crate::audio::media::extract_audio(&dir.join(&clip.file), &wav, sr, 1)?;
             let (samples, _) = crate::audio::wavio::read_mono_f32(&wav)?;
             let [a, z] = clip.kept();

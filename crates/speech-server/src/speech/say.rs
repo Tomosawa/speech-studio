@@ -558,18 +558,9 @@ pub async fn listen_start(State(st): State<AppState>, headers: HeaderMap, body: 
     if gate_problem.is_some() {
         tracing::warn!("voice gate: the owner's print is of an earlier version and is not used; every phrase passes");
     }
-    // Smart Turn chosen and not here yet: it is downloaded, the pause ends phrases until it is
     let turn = crate::speech::floor_settings::turn(&st.models_root);
-    let turn_downloading = turn == crate::speech::floor_settings::Turn::SmartTurn && !crate::engines::acpp::smart_turn_gguf(&st.models_root).is_file();
-    if turn_downloading {
-        let root = st.repo_root.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = crate::app::ensure_components(&root, &["smart-turn"], &|_| {}) {
-                tracing::error!("[ERROR] live: Smart Turn was not downloaded, phrases end by the pause: {e}");
-            }
-        });
-    }
-    let turn_state = json!({ "mode": turn.as_str(), "downloading": turn_downloading, "note": turn_downloading.then(|| t!("live-turn-downloading")) });
+    let turn_missing = turn == crate::speech::floor_settings::Turn::SmartTurn && !crate::engines::acpp::smart_turn_gguf(&st.models_root).is_file();
+    let turn_state = json!({ "mode": turn.as_str(), "downloading": false, "note": turn_missing.then(|| t!("live-turn-missing")) });
     // the microphone is on already (the person turned it on): this conversation listens to it too, and a recogniser
     // named here hears its next phrase while the microphone goes on recording
     if let Some(pid) = crate::listening::recording().filter(|_| crate::listening::recognition::state()["running"] == true) {

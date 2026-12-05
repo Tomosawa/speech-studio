@@ -319,9 +319,9 @@ Le .deb et l’AppImage pour Linux x86-64 sont **expérimentaux** : le même cod
 
 Le .dmg pour macOS 13 ou plus récent sur Apple silicon est lui aussi **expérimental** : les builds macOS des mêmes moteurs sur Metal, non testés par l’auteur sur un vrai Mac. Drama 3 n’y est pas proposé, il ne tourne que sur les cartes NVIDIA. L’application est signée ad hoc et non notariée, donc macOS bloque le premier lancement : ouvrez-la une fois depuis Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**. Modèles et moteurs vont dans `~/Library/Application Support/Speech Studio`.
 
-## Statistiques anonymes et actualités
+## Travail local et fonctions en ligne
 
-L’application demande les actualités au serveur de l’auteur au démarrage puis toutes les heures ; la requête ne porte aucun identifiant. L’écran du premier lancement a une case **Envoyer des statistiques d’utilisation anonymes**, cochée par défaut ; le même interrupteur est dans les Paramètres, à côté de **Ce qui est envoyé**. Tant qu’elle est cochée, l’application envoie le rapport du jour : un identifiant d’installation aléatoire créé sur cet ordinateur, la version, l’OS, la langue de la fenêtre, la carte graphique comme constructeur, une tranche de mémoire vidéo et si CUDA fonctionne, combien de tâches ont abouti, échoué ou été annulées, les modèles de chaque étape, les secondes de voix produites par les moteurs locaux et les secondes de travail qu’elles leur ont demandé, et pourquoi une tâche a échoué, en une ligne sans chemins, noms ni texte entre guillemets (pour un téléchargement échoué, le composant et le site d’où il venait). Jamais : textes, enregistrements, voix, noms de fichiers ni rien de personnel. `DO_NOT_TRACK=1` ou `STUDIO_TELEMETRY=0` coupent entièrement les statistiques.
+Le travail local s’effectue sans connexion en arrière-plan. Speech Studio n’envoie pas de rapports d’utilisation et ne récupère pas automatiquement les actualités, les mises à jour ou les polices. L’ouverture d’un lien externe, le téléchargement de modèles ou l’utilisation d’un service en ligne configuré nécessite de lancer la fonction correspondante.
 
 ## Autres applications IA portables
 

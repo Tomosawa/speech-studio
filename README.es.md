@@ -319,9 +319,9 @@ El .deb y el AppImage para Linux x86-64 son **experimentales**: el mismo código
 
 El .dmg para macOS 13 o posterior en Apple silicon también es **experimental**: las compilaciones macOS de los mismos motores sobre Metal, sin probar por el autor en un Mac real. Drama 3 no está allí: funciona solo en tarjetas NVIDIA. La aplicación está firmada ad hoc y sin notarizar, así que macOS detiene el primer inicio: ábrela una vez desde Ajustes del Sistema → Privacidad y seguridad → **Abrir igualmente**. Los modelos y motores van a `~/Library/Application Support/Speech Studio`.
 
-## Estadísticas anónimas y novedades
+## Trabajo local y funciones en línea
 
-La aplicación pide novedades al servidor del autor al iniciarse y luego cada hora; la petición no lleva ningún identificador. La pantalla del primer inicio tiene una casilla **Enviar estadísticas de uso anónimas**, marcada por defecto; el mismo interruptor está en Ajustes, junto a **Qué se envía**. Mientras está marcada, la aplicación envía el informe del día: un id de instalación aleatorio creado en este equipo, la versión, el SO, el idioma de la ventana, la tarjeta gráfica como fabricante, un rango de memoria de vídeo y si CUDA funciona, cuántas tareas terminaron, fallaron o se cancelaron, los modelos de cada etapa, los segundos de voz que dieron los motores locales y los segundos que trabajaron para ello, y por qué falló una tarea, en una línea sin rutas, nombres ni texto entre comillas (en una descarga fallida, el componente y el sitio del que venía). Nunca: textos, grabaciones, voces, nombres de archivo ni nada personal. `DO_NOT_TRACK=1` o `STUDIO_TELEMETRY=0` desactivan las estadísticas por completo.
+El trabajo local se ejecuta sin conexiones en segundo plano. Speech Studio no envía informes de uso ni consulta noticias, actualizaciones o fuentes automáticamente. Para abrir enlaces externos, descargar modelos o usar un servicio en línea configurado, inicia la función correspondiente.
 
 ## Más aplicaciones de IA portátiles
 

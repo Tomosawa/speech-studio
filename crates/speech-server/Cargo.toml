@@ -68,7 +68,7 @@ rfd = "0.18"
 blake3 = "1"
 # SHA-256 скачанных моделей и движков против закреплённых хэшей (HF lfs.oid, digest GitHub, PyPI/NVIDIA).
 sha2 = "0.11"
-# Studio Hub: anonymous statistics and the news feed (telemetry only after the first-run screen showed its choice).
+# Local installations and model files shared by neighboring studios.
 vs-providers = { git = "https://github.com/timoncool/videosos", rev = "03eabb3d4dbcaa345d81ce196e9c8b7ec7264c8a" }
 # FLAC (libFLAC) and MP3 (LAME) encoders and their tags, as the music studios write them
 audio-post = { git = "https://github.com/timoncool/YuE2-Studio", rev = "a9924fbe415443fc33a0016f8acb61af5444e470" }

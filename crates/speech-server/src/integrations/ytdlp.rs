@@ -39,7 +39,6 @@ const UPDATES: &str = "update";
 const RECORD: &str = "update.json";
 const RELEASES_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const DOWNLOAD_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/download";
-const CHECK_EVERY_S: u64 = 24 * 3600;
 /// Больше этого новый yt-dlp.exe не бывает (сейчас ~18 МБ): защита от бесконечного ответа.
 const EXE_LIMIT: u64 = 200 * 1024 * 1024;
 
@@ -266,15 +265,6 @@ pub fn status(repo_root: &Path) -> ToolStatus {
         last_error_code: if act.problem.is_some() { Some("update_failed".into()) } else { rec.last_error_code.clone() },
         last_error: act.problem.or(rec.last_error),
     }
-}
-
-/// Проверка раз в сутки, в фоне: вызывается там, где ссылками пользуются (проба, загрузка).
-pub fn update_in_background_if_due(repo_root: &Path) {
-    let rec = read_record(repo_root);
-    if now_s().saturating_sub(rec.checked_at) < CHECK_EVERY_S || !pinned_exe(repo_root).is_file() {
-        return;
-    }
-    start_update(repo_root);
 }
 
 /// Запустить проверку и установку обновления своим потоком. false — одно уже идёт.

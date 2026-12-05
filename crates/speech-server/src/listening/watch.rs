@@ -153,13 +153,23 @@ pub fn resume(deps: Dependencies) {
             return;
         }
     };
-    let saved: Saved = match serde_json::from_str(&text) {
+    let mut saved: Saved = match serde_json::from_str(&text) {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("[ERROR] {}: {e}", file(&deps.paths.repo_root).display());
             return;
         }
     };
+    let selection = crate::engines::models::load_selection(&deps.paths.models_root);
+    let engine = if saved.config.engine.is_empty() {
+        selection["asr_engine"].as_str().unwrap_or_default()
+    } else {
+        &saved.config.engine
+    };
+    if saved.on && matches!(engine, "fal" | "openrouter") {
+        tracing::info!("the watched folder needs to be started again to use online recognition");
+        saved.on = false;
+    }
     let on = saved.on;
     *state().lock().unwrap_or_else(|p| p.into_inner()) = saved;
     if on && !running().swap(true, Ordering::SeqCst) {

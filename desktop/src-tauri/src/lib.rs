@@ -150,123 +150,6 @@ fn setup_server_env(repo_root: &PathBuf) {
     }
 }
 
-/// Проверка обновления на GitHub-релизе и (по согласию юзера) установка. Драйвится из Rust: фронт
-/// грузится с внешнего http-URL встроенного сервера, где Tauri JS-IPC ненадёжен, а Rust-апдейтер
-/// работает независимо от webview. Тихо выходит при отсутствии апдейта/сети. На лету ставится только
-/// копия из NSIS-установщика; портатив (нельзя перезаписать запущенный ~489-МБ каталог), MSI
-/// (msiexec не принимает /D=, а Program Files без повышения прав недоступен) и сборка без типа
-/// бандла получают предложение открыть страницу релиза.
-const RELEASES_URL: &str = "https://github.com/timoncool/speech-studio/releases/latest";
-fn spawn_update_check(app: tauri::AppHandle, portable: bool) {
-    use tauri::utils::config::BundleType;
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    use tauri_plugin_updater::UpdaterExt;
-    let install_in_place =
-        !portable && tauri::utils::platform::bundle_type() == Some(BundleType::Nsis);
-    tauri::async_runtime::spawn(async move {
-        // Прокси из настроек: GitHub, откуда обновления, — среди сайтов, ради которых прокси и ставят.
-        let builder = match speech_server::net::fixed() {
-            speech_server::net::Fixed::System => app.updater_builder(),
-            speech_server::net::Fixed::Direct => app.updater_builder().no_proxy(),
-            speech_server::net::Fixed::Through(proxy) => app.updater_builder().proxy(proxy),
-        };
-        // Установщик — ребёнок этого процесса, а процесс сидит в своём job с kill-on-close: без
-        // освобождения установщик умер бы вместе со студией, ничего не поставив. Свой хук заменяет
-        // штатный, поэтому cleanup_before_exit вызывается здесь же.
-        let cleanup = app.clone();
-        let mut builder = builder.on_before_exit(move || {
-            cleanup.cleanup_before_exit();
-            speech_server::process_group::terminate_group_members();
-            if !speech_server::process_group::release_children() {
-                eprintln!("[ERROR] установщик обновления не выведен из job object студии");
-            }
-        });
-        if install_in_place {
-            // Без /D= установщик, запущенный из студии, ставит копию в папку по умолчанию, а не в
-            // текущую; NSIS требует его последним аргументом и без кавычек.
-            builder = builder.installer_arg(format!("/D={}", layout::executable_directory().display()));
-        }
-        let updater = match builder.build() {
-            Ok(u) => u,
-            Err(_) => return,
-        };
-        let update = match updater.check().await {
-            Ok(Some(u)) => u,
-            _ => return, // нет апдейта или ошибка сети -> тихо
-        };
-        let ver = update.version.clone();
-        // the window tells its language a moment after it loads; the question waits for it
-        let _ = tauri::async_runtime::spawn_blocking(|| {
-            for _ in 0..100 {
-                if speech_server::i18n::reported() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        })
-        .await;
-        if !install_in_place {
-            let open = app
-                .dialog()
-                .message(speech_server::i18n::text("update-open-page", &[("version", ver.clone())]))
-                .title(speech_server::i18n::text("update-title", &[]))
-                .kind(MessageDialogKind::Info)
-                .buttons(MessageDialogButtons::OkCancelCustom(
-                    speech_server::i18n::text("update-button-open", &[]),
-                    speech_server::i18n::text("update-button-later", &[]),
-                ))
-                .blocking_show();
-            if open {
-                // Браузер, запущенный изнутри job студии, закрылся бы вместе с ней.
-                let opened = speech_server::process_group::detach_from_group(
-                    &mut speech_server::process_group::host_command(if cfg!(windows) {
-                        "explorer"
-                    } else if cfg!(target_os = "macos") {
-                        "open"
-                    } else {
-                        "xdg-open"
-                    }),
-                )
-                .arg(RELEASES_URL)
-                .spawn();
-                if let Err(e) = opened {
-                    app.dialog()
-                        .message(speech_server::i18n::text("update-open-failed", &[("url", RELEASES_URL.to_string()), ("error", e.to_string())]))
-                        .title(speech_server::i18n::text("update-title", &[]))
-                        .kind(MessageDialogKind::Error)
-                        .blocking_show();
-                }
-            }
-            return;
-        }
-        let yes = app
-            .dialog()
-            .message(speech_server::i18n::text("update-install-now", &[("version", ver.clone())]))
-            .title(speech_server::i18n::text("update-title", &[]))
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                speech_server::i18n::text("update-button-install", &[]),
-                speech_server::i18n::text("update-button-later", &[]),
-            ))
-            .blocking_show();
-        if !yes {
-            return;
-        }
-        match update.download_and_install(|_, _| {}, || {}).await {
-            Ok(_) => {
-                app.restart(); // Windows: инсталлятор сам закроет приложение; на прочих ОС перезапустим
-            }
-            Err(e) => {
-                app.dialog()
-                    .message(speech_server::i18n::text("update-failed", &[("error", e.to_string())]))
-                    .title(speech_server::i18n::text("update-title", &[]))
-                    .kind(MessageDialogKind::Error)
-                    .blocking_show();
-            }
-        }
-    });
-}
-
 /// Спрятать ОКНО консоли. Exe — console-subsystem (чтобы дети ffmpeg/llama/roformer наследовали ОДНУ
 /// консоль и НЕ плодили своих окон на каждый спавн). Сама консоль остаётся выделенной (дети её наследуют),
 /// прячем только её ОКНО -> исчезает чёрное окно и его пустая запись в ALT+TAB/панели задач; в переключателе
@@ -476,7 +359,6 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_updater::Builder::new().build())
         // launch-on-login for the voice gate; `--autostarted` lets the app tell it was started that way. Off until the
         // gate's setting turns it on (synced from Rust in setup and at exit).
         .plugin(tauri_plugin_autostart::init(
@@ -560,8 +442,6 @@ pub fn run() {
             if let Some(ic) = icon {
                 let _ = win.set_icon(ic);
             }
-            // авто-обновление: проверка на GitHub-релизе в фоне, установка по согласию (см. spawn_update_check)
-            spawn_update_check(app.handle().clone(), layout::is_portable());
             Ok(())
         })
         .build(context)
@@ -574,7 +454,6 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 sync_autostart(app, &repo_for_exit);
-                speech_server::flush_hub_on_exit();
                 // the servers and engines the studio started end with it, also where no job object ends them (macOS)
                 speech_server::process_group::terminate_group_members();
             }

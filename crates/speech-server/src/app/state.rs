@@ -1,7 +1,7 @@
 use super::Fetches;
 use super::{models_root, runtime::UI_LANG_FILE};
 use crate::{app, i18n, setup, JobQueue};
-use crate::app::{hub, spa, Downloads};
+use crate::app::{spa, Downloads};
 use crate::jobs::store as job_store;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -89,7 +89,7 @@ impl AppState {
             workspace,
             web_root,
             opts: Arc::new(EngineOpts::default()),
-            jobs: JobQueue::with_completion_observer(hub::job_ended),
+            jobs: JobQueue::new(),
             sortformer_onnx,
             llama_bin,
             bsroformer_cli,

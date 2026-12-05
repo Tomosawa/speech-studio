@@ -59,8 +59,6 @@ pub(crate) use runtime::{models_root, ort_session, point_ort};
 pub use state::AppState;
 
 pub(crate) use downloads::Downloads;
-pub use hub::flush_on_exit as flush_hub_on_exit;
-pub(crate) use hub::worked as hub_worked;
 pub(crate) use url_import::Fetches;
 
 mod http;
