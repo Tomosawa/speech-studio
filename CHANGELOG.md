@@ -9,6 +9,8 @@ release notes on GitHub are taken from the release's section.
 ### Fixed
 
 - **Speaker names in long scripts** are recognised in both paragraph and line-by-line modes, including scripts with more than eight speakers and pasted Markdown with escaped blank lines.
+- **The cast sidebar keeps the speaker count in view** while you scroll through the roles and their settings.
+- **Stopping voicing shows that cancellation is in progress.** The editor checks the job's final state even if it misses the event, and an engine that is slow to acknowledge cancellation keeps receiving the stop signal.
 
 ## 0.5.0 — 2026-11-10
 
