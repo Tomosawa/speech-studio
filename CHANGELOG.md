@@ -6,6 +6,10 @@ release notes on GitHub are taken from the release's section.
 
 ## Unreleased
 
+### Added
+
+- **Export filename templates support zero-padded numbering**, such as `{n3}` for `001` and `{n5}` for `00001`.
+
 ### Fixed
 
 - **Speaker names in long scripts** are recognised in both paragraph and line-by-line modes, including scripts with more than eight speakers and pasted Markdown with escaped blank lines.
