@@ -8,6 +8,7 @@ release notes on GitHub are taken from the release's section.
 
 ### Added
 
+- **Quick voice transfer** creates a new reference in a target language from a library voice, using the local Qwen3-TTS Base model. Preview the audio before saving it with its transcript.
 - **Export filename templates support zero-padded numbering**, such as `{n3}` for `001` and `{n5}` for `00001`.
 
 ### Fixed
